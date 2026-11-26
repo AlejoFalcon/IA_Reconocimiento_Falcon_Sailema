@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitor BLE - Control de Acceso ESP32</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #16a34a;
+      --deny: #dc2626;
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+    .wrap { max-width: 520px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin: 0 0 6px; }
+    p.sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 16px; }
+    .card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+    button {
+      width: 100%; border: 0; border-radius: 10px; padding: 13px 16px;
+      font-size: 1rem; font-weight: 600; cursor: pointer; color: #fff; background: var(--accent);
+    }
+    button.sec { background: #334155; margin-top: 8px; font-size: 0.9rem; padding: 10px; }
+    .status {
+      text-align: center; padding: 24px 14px; border-radius: 12px;
+      background: #334155; font-size: 1.25rem; font-weight: 700; transition: background 0.25s;
+    }
+    .status.ok { background: var(--ok); }
+    .status.deny { background: var(--deny); }
+    .detail { margin-top: 8px; font-size: 0.95rem; font-weight: 400; opacity: 0.95; }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 0.9rem; color: var(--muted); }
+    ul { list-style: none; padding: 0; margin: 10px 0 0; max-height: 240px; overflow-y: auto; }
+    li { padding: 8px 10px; border-bottom: 1px solid #334155; font-size: 0.88rem; }
+    li .t { color: var(--muted); font-size: 0.78rem; display: block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Control de Acceso BLE (ESP32)</h1>
+    <p class="sub">Conecta tu iPhone por Bluetooth (en <strong>Bluefy</strong>) para recibir alertas y sonido.</p>
+
+    <div class="card">
+      <button id="btnConnect">Conectar a ESP32-Puerta</button>
+      <button id="btnAudio" class="sec">Activar sonido y voz</button>
+      <div class="row">
+        <span id="connState">Estado: Desconectado</span>
+        <label><input type="checkbox" id="chkVoice" checked /> Voz en español</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="statusBox" class="status">
+        Esperando eventos...
+        <div id="statusDetail" class="detail">Sin escaneos todavía</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>Historial en vivo</strong>
+      <ul id="logList"></ul>
+    </div>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const RX_UUID      = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const TX_UUID      = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+    let audioCtx = null;
+    let txChar = null;
+    let rxChar = null;
+
+    function initAudio() {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function playTone(ok) {
+      try {
+        initAudio();
+        const now = audioCtx.currentTime;
+        const notes = ok ? [587.33, 880.0] : [260.0, 195.0];
+        notes.forEach((freq, idx) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = ok ? "sine" : "sawtooth";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.16);
+          gain.gain.setValueAtTime(0.22, now + idx * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.28);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.16);
+          osc.stop(now + idx * 0.16 + 0.30);
+        });
+      } catch (e) {}
+    }
+
+    function speak(text) {
+      if (!document.getElementById("chkVoice").checked) return;
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "es-ES";
+      u.rate = 1.02;
+      window.speechSynthesis.speak(u);
+    }
+
+    function addLog(title, detail) {
+      const li = document.createElement("li");
+      const time = new Date().toLocaleTimeString();
+      li.innerHTML = `<span class="t">${time}</span><strong>${title}</strong> — ${detail}`;
+      const list = document.getElementById("logList");
+      list.prepend(li);
+    }
+
+    function handleMessage(raw) {
+      const box = document.getElementById("statusBox");
+      const det = document.getElementById("statusDetail");
+      if (raw.startsWith("AUTORIZADO:")) {
+        const quien = raw.slice(11).replace(/_/g, " ") || "Usuario";
+        box.className = "status ok";
+        box.firstChild.textContent = "DESBLOQUEADO";
+        det.textContent = "Bienvenido(a): " + quien;
+        playTone(true);
+        speak("Acceso autorizado. Bienvenido " + quien);
+        addLog("AUTORIZADO", quien);
+      } else if (raw.startsWith("DENEGADO:")) {
+        const motivo = raw.slice(9).replace(/_/g, " ") || "Persona no reconocida";
+        box.className = "status deny";
+        box.firstChild.textContent = "ACCESO DENEGADO";
+        det.textContent = motivo;
+        playTone(false);
+        speak("Acceso denegado. " + motivo);
+        addLog("DENEGADO", motivo);
+      } else {
+        addLog("ESP32", raw);
+      }
+    }
+
+    document.getElementById("btnAudio").addEventListener("click", () => {
+      initAudio();
+      playTone(true);
+      speak("Audio activado");
+    });
+
+    document.getElementById("btnConnect").addEventListener("click", async () => {
+      initAudio();
+      const conn = document.getElementById("connState");
+      try {
+        conn.textContent = "Estado: Buscando ESP32-Puerta...";
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "ESP32-Puerta" }, { services: [SERVICE_UUID] }],
+          optionalServices: [SERVICE_UUID]
+        });
+        device.addEventListener("gattserverdisconnected", () => {
+          conn.textContent = "Estado: Desconectado";
+        });
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        txChar = await service.getCharacteristic(TX_UUID);
+        rxChar = await service.getCharacteristic(RX_UUID);
+        await txChar.startNotifications();
+        txChar.addEventListener("characteristicvaluechanged", (e) => {
+          const msg = new TextDecoder().decode(e.target.value);
+          handleMessage(msg);
+        });
+        conn.textContent = "Estado: Conectado a ESP32-Puerta";
+        addLog("BLE", "Conectado correctamente");
+      } catch (err) {
+        conn.textContent = "Error BLE: " + err.message;
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+filtro,modelo,accuracy,f1_macro,tiempo_s,parametros
+sobel,KNN,0.8900,0.8895,2.50,"{'clf__n_neighbors': 1, 'clf__weights': 'distance'}"
+sobel,Arbol de decision,0.6900,0.7066,3.39,"{'clf__criterion': 'gini', 'clf__max_depth': None}"
+sobel,Random Forest,0.9300,0.9311,2.22,{'clf__max_depth': None}
+sobel,SVM,0.9500,0.9502,1.47,"{'clf__C': 10, 'clf__kernel': 'rbf'}"
+sobel,ANN (MLP),0.9400,0.9405,12.52,"{'clf__alpha': 0.5, 'clf__hidden_layer_sizes': (128, 64)}"
+prewitt,KNN,0.8800,0.8779,0.98,"{'clf__n_neighbors': 1, 'clf__weights': 'distance'}"
+prewitt,Arbol de decision,0.6500,0.6608,3.77,"{'clf__criterion': 'gini', 'clf__max_depth': 10}"
+prewitt,Random Forest,0.9400,0.9414,2.47,{'clf__max_depth': None}
+prewitt,SVM,0.9600,0.9602,1.48,"{'clf__C': 10, 'clf__kernel': 'rbf'}"
+prewitt,ANN (MLP),0.9300,0.9306,13.64,"{'clf__alpha': 0.5, 'clf__hidden_layer_sizes': (256, 64)}"
